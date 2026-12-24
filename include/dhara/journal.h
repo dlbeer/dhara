@@ -175,6 +175,11 @@ int dhara_journal_read_meta(struct dhara_journal *j, dhara_page_t p,
  */
 dhara_page_t dhara_journal_peek(struct dhara_journal *j);
 
+/* Obtain the user page which follows the given one in the journal, or
+ * DHARA_PAGE_NONE if the given one is the last.
+ */
+dhara_page_t dhara_journal_next(const struct dhara_journal *j, dhara_page_t p);
+
 /* Remove the last page from the journal. This doesn't take permanent
  * effect until the next checkpoint.
  */

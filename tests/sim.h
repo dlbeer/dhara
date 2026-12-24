@@ -34,9 +34,15 @@ void sim_dump(void);
 void sim_freeze(void);
 void sim_thaw(void);
 
+/* How many reads were there since the reset? */
+int sim_num_reads(void);
+
 /* Set faults on individual blocks */
 void sim_set_failed(dhara_block_t blk);
 void sim_set_timebomb(dhara_block_t blk, int ttl);
+
+/* Make a page unreadable (E_ECC) until its block is erased */
+void sim_set_unreadable(dhara_page_t p);
 
 /* Create some factory-marked bad blocks */
 void sim_inject_bad(int count);

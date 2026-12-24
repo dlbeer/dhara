@@ -74,6 +74,7 @@ struct block_status {
 static struct sim_stats stats;
 static struct block_status blocks[NUM_BLOCKS];
 static uint8_t pages[MEM_SIZE];
+static uint8_t unreadable[NUM_BLOCKS * PAGES_PER_BLOCK];
 
 void sim_reset(void)
 {
@@ -82,6 +83,7 @@ void sim_reset(void)
 	memset(&stats, 0, sizeof(stats));
 	memset(blocks, 0, sizeof(blocks));
 	memset(pages, 0x55, sizeof(pages));
+	memset(unreadable, 0, sizeof(unreadable));
 
 	for (i = 0; i < NUM_BLOCKS; i++)
 		blocks[i].next_page = PAGES_PER_BLOCK;
@@ -156,6 +158,7 @@ int dhara_nand_erase(const struct dhara_nand *n, dhara_block_t bno,
 	}
 
 	memset(blk, 0xff, BLOCK_SIZE);
+	memset(unreadable + bno * PAGES_PER_BLOCK, 0, PAGES_PER_BLOCK);
 	return 0;
 }
 
@@ -246,6 +249,11 @@ int dhara_nand_read(const struct dhara_nand *n, dhara_page_t p,
 		stats.read_bytes += length;
 	}
 
+	if (unreadable[p]) {
+		dhara_set_error(err, DHARA_E_ECC);
+		return -1;
+	}
+
 	memcpy(data, page + offset, length);
 	return 0;
 }
@@ -292,6 +300,11 @@ void sim_set_timebomb(dhara_block_t bno, int ttl)
 	blocks[bno].timebomb = ttl;
 }
 
+void sim_set_unreadable(dhara_page_t p)
+{
+	unreadable[p] = 1;
+}
+
 void sim_inject_bad(int count)
 {
 	int i;
@@ -328,6 +341,11 @@ void sim_freeze(void)
 void sim_thaw(void)
 {
 	stats.frozen--;
+}
+
+int sim_num_reads(void)
+{
+	return stats.read;
 }
 
 void sim_dump(void)
