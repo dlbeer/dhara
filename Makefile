@@ -25,6 +25,7 @@ TESTS = \
     tests/bch.test \
     tests/hamming.test \
     tests/epoch_roll.test \
+    tests/torn.test \
     tests/crc32.test
 TOOLS = \
     tools/gftool \
@@ -58,6 +59,10 @@ tests/jfill.test: dhara/journal.o tests/jfill.o tests/sim.o dhara/error.o \
 
 tests/map.test: dhara/map.o dhara/journal.o dhara/error.o tests/map.o \
 		tests/sim.o tests/util.o
+	$(CC) -o $@ $^
+
+tests/torn.test: dhara/map.o dhara/journal.o dhara/error.o \
+		 tests/torn.o tests/sim.o tests/util.o
 	$(CC) -o $@ $^
 
 tests/epoch_roll.test: dhara/map.o dhara/journal.o dhara/error.o \
