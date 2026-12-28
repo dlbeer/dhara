@@ -558,6 +558,23 @@ dhara_page_t dhara_journal_peek(struct dhara_journal *j)
 	return j->tail;
 }
 
+dhara_page_t dhara_journal_next(const struct dhara_journal *j, dhara_page_t p)
+{
+	int i;
+
+	p = next_upage(j, p);
+
+	/* The journal skips bad blocks. We can't roll past the head. */
+	for (i = 0; (i < DHARA_MAX_RETRIES) &&
+		    is_aligned(p, j->nand->log2_ppb) &&
+		    !align_eq(p, j->head, j->nand->log2_ppb) &&
+		    dhara_nand_is_bad(j->nand, p >> j->nand->log2_ppb); i++)
+		p = next_block(j->nand, p >> j->nand->log2_ppb) <<
+			j->nand->log2_ppb;
+
+	return p == j->head ? DHARA_PAGE_NONE : p;
+}
+
 static dhara_page_t wrap(dhara_page_t a, dhara_page_t b)
 {
 	return a >= b ? (a - b) : a;

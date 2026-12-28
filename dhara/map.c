@@ -200,6 +200,81 @@ int dhara_map_read(struct dhara_map *m, dhara_sector_t s,
 	return dhara_nand_read(n, p, 0, 1 << n->log2_page_size, data, err);
 }
 
+/* The metadata of this page can't be read. Is it certain that nobody uses
+ * the page?
+ *
+ * If the power fails while a checkpoint is being programmed, the journal
+ * is resumed from the checkpoint before it. The group stays behind, with
+ * a checkpoint that can't be read, and nothing refers to its pages.
+ *
+ * But the checkpoint might also have been good once, and then the pages
+ * might be in use. To tell the difference, look at the next page which
+ * has metadata. It was the root of the map when it was written, so all
+ * pages which were in use then could be reached from it. A page only
+ * refers to pages which are older than itself. So if it refers to none of
+ * the pages from src up to itself, then none of those was in use, and
+ * they never will be again.
+ *
+ * That page is usually in the next group. There might be more groups with
+ * a torn checkpoint in between, but only up to the end of the block: if
+ * the first checkpoint in a block is torn, the block is erased again. So
+ * it's enough to look at as many pages as there are in a block. If that
+ * doesn't give an answer, then the page might be in use.
+ *
+ * The given buffer is overwritten.
+ */
+static int is_abandoned(struct dhara_map *m, dhara_page_t src, uint8_t *meta)
+{
+	const struct dhara_nand *n = m->journal.nand;
+	const dhara_page_t chip_size = n->num_blocks << n->log2_ppb;
+	const dhara_page_t root = dhara_journal_root(&m->journal);
+	dhara_page_t unreadable = src;
+	dhara_page_t p = src;
+	int i;
+
+	for (i = 0; i < (1 << n->log2_ppb); i++) {
+		dhara_page_t age;
+		int j;
+
+		p = dhara_journal_next(&m->journal, p);
+
+		/* Nothing after it has metadata. Is the root in there? */
+		if (p == DHARA_PAGE_NONE)
+			return root == DHARA_PAGE_NONE ||
+				(root + chip_size - src) % chip_size >=
+				(m->journal.head + chip_size - src) %
+				chip_size;
+
+		/* The others in the group share the checkpoint. Even if it
+		 * can be read this time, don't believe it.
+		 */
+		if (!((p ^ unreadable) >> m->journal.log2_ppc))
+			continue;
+
+		if (dhara_journal_read_meta(&m->journal, p, meta, NULL) < 0) {
+			unreadable = p;
+			continue;
+		}
+
+		/* Is the page just filler? */
+		if (meta_get_id(meta) == DHARA_SECTOR_NONE)
+			continue;
+
+		age = (p + chip_size - src) % chip_size;
+		for (j = 0; j < DHARA_RADIX_DEPTH; j++) {
+			const dhara_page_t alt = meta_get_alt(meta, j);
+
+			if (alt != DHARA_PAGE_NONE &&
+			    (alt + chip_size - src) % chip_size < age)
+				return 0;
+		}
+
+		return 1;
+	}
+
+	return 0;
+}
+
 /* Check the given page. If it's garbage, do nothing. Otherwise, rewrite
  * it at the front of the map. Return raw errors from the journal (do
  * not perform recovery).
@@ -212,8 +287,13 @@ static int raw_gc(struct dhara_map *m, dhara_page_t src,
 	dhara_error_t my_err;
 	uint8_t meta[DHARA_META_SIZE];
 
-	if (dhara_journal_read_meta(&m->journal, src, meta, err) < 0)
+	if (dhara_journal_read_meta(&m->journal, src, meta, &my_err) < 0) {
+		if (my_err == DHARA_E_ECC && is_abandoned(m, src, meta))
+			return 0;
+
+		dhara_set_error(err, my_err);
 		return -1;
+	}
 
 	/* Is the page just filler/garbage? */
 	target = meta_get_id(meta);
