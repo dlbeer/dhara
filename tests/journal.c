@@ -114,5 +114,69 @@ int main(void)
 
 	sim_dump();
 
+	printf("Resume at block boundary with log2_ppc = 1\n");
+	{
+		const dhara_page_t chip_pages =
+			sim_nand.num_blocks << sim_nand.log2_ppb;
+		const dhara_page_t ppb = 1 << sim_nand.log2_ppb;
+		int checked_mid = 0;
+		int checked_wrap = 0;
+		int step = 0;
+
+		sim_reset();
+		dhara_journal_init(&journal, &sim_nand, page_buf);
+		journal.log2_ppc = 1;
+		dhara_journal_resume(&journal, NULL);
+
+		while (!(checked_mid && checked_wrap) &&
+		       step < (int)chip_pages * 2) {
+			uint8_t data[1 << 9];
+			dhara_error_t err;
+
+			if (step > 0)
+				dhara_journal_dequeue(&journal);
+			memset(data, step & 0xff, sizeof(data));
+			if (dhara_journal_enqueue(&journal, data, NULL, &err) < 0)
+				dabort("enqueue", err);
+			step++;
+
+			/* Check after a full wrap so the next block holds old data */
+			if (journal.epoch >= 1 && (journal.head & (ppb - 1)) == 0) {
+				if (journal.head == 0 && !checked_wrap) {
+					const uint8_t old_epoch = journal.epoch;
+					suspend_resume(&journal);
+					assert(journal.epoch == old_epoch);
+					checked_wrap = 1;
+				} else if (journal.head != 0 && !checked_mid) {
+					const uint8_t old_epoch = journal.epoch;
+					suspend_resume(&journal);
+					assert(journal.epoch == old_epoch);
+					checked_mid = 1;
+				}
+			}
+		}
+
+		assert(checked_mid && checked_wrap);
+
+		/* Also verify tail in next block is not dropped on resume */
+		sim_reset();
+		dhara_journal_init(&journal, &sim_nand, page_buf);
+		journal.log2_ppc = 1;
+		dhara_journal_resume(&journal, NULL);
+		for (step = 0; journal.epoch == 0; step++) {
+			uint8_t data[1 << 9];
+			dhara_error_t err;
+
+			if (journal.tail < ppb && journal.head >= ppb)
+				dhara_journal_dequeue(&journal);
+			memset(data, step & 0xff, sizeof(data));
+			if (dhara_journal_enqueue(&journal, data, NULL, &err) < 0)
+				dabort("enqueue", err);
+		}
+		assert(journal.head == 0 && journal.tail == ppb);
+		suspend_resume(&journal);
+		assert(journal.epoch == 1);
+	}
+
 	return 0;
 }
