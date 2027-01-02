@@ -386,6 +386,18 @@ static int find_head(struct dhara_journal *j, dhara_page_t start,
 		unsigned int n = 0;
 		dhara_page_t first = j->head & ~(dhara_page_t)(ppc - 1);
 
+		/* If we hit the start of a block, we're done (next_upage()
+		 * can land here directly when log2_ppc == 1).
+		 */
+		if (is_aligned(j->head, j->nand->log2_ppb)) {
+			/* Make sure we don't chase over the tail */
+			if (align_eq(j->head, j->tail, j->nand->log2_ppb))
+				j->tail = next_block(j->nand,
+					j->tail >> j->nand->log2_ppb) <<
+						j->nand->log2_ppb;
+			break;
+		}
+
 		while (n < ppc &&
 			dhara_nand_is_free(j->nand, first + ppc - n - 1))
 			n++;
@@ -403,16 +415,6 @@ static int find_head(struct dhara_journal *j, dhara_page_t start,
 		if (j->head >= (j->nand->num_blocks << j->nand->log2_ppb)) {
 			j->head = 0;
 			roll_stats(j);
-		}
-
-		/* If we hit the end of the block, we're done */
-		if (is_aligned(j->head, j->nand->log2_ppb)) {
-			/* Make sure we don't chase over the tail */
-			if (align_eq(j->head, j->tail, j->nand->log2_ppb))
-				j->tail = next_block(j->nand,
-					j->tail >> j->nand->log2_ppb) <<
-						j->nand->log2_ppb;
-			break;
 		}
 	}
 
